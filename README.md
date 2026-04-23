@@ -98,7 +98,8 @@ cp .env.example .env
 | --- | --- | --- |
 | `API_KEY` | If set, every non-`/health` endpoint requires `X-API-Key: <value>`. If blank, the API is open (dev mode). | _(unset)_ |
 | `OLLAMA_HOST` | Ollama base URL — point this at a local daemon or a remote box. | `http://localhost:11434` |
-| `OLLAMA_MODEL` | Model name as it appears in `ollama list`. | `gpt-oss:120b` |
+| `OLLAMA_MODEL` | Main generation model (final KB answer). | `gpt-oss:120b` |
+| `OLLAMA_AUX_MODEL` | Small/fast model used for query rewrite + multi-query expansion. Leave blank to reuse `OLLAMA_MODEL`. | `qwen2.5:7b` (via `config.yaml`) |
 | `FLASK_HOST` | Override `api.host` from `config.yaml`. | _(unset)_ |
 | `FLASK_PORT` | Override `api.port` from `config.yaml`. | _(unset)_ |
 
@@ -162,6 +163,12 @@ Submit a user query and receive KB's response.
 
 **Streaming response** (Server-Sent Events, `text/event-stream`)
 
+Three content event types are emitted; clients can listen to whichever fits:
+- `event: session` — fires once at the start, carries the `session_id`.
+- `event: token` — one per raw LLM token. Useful for live UI typing effects.
+- `event: sentence` — one per complete sentence, buffered from the token stream. This is what voice / TTS clients should consume: splitting on sentence boundaries gives far better prosody than feeding individual tokens.
+- `event: done` — marks the end of the stream.
+
 ```
 event: session
 data: {"session_id": "a3c1f9..."}
@@ -173,6 +180,12 @@ event: token
 data: {"token": " to"}
 
 ...
+
+event: sentence
+data: {"sentence": "Welcome to the Stony Brook libraries!"}
+
+event: sentence
+data: {"sentence": "What are you curious about today?"}
 
 event: done
 data: {}
@@ -276,9 +289,13 @@ All behavior (as opposed to secrets) lives in [`config.yaml`](config.yaml). Key 
 | `reranker` | `model` | `BAAI/bge-reranker-v2-m3` | Cross-encoder model id. |
 | `query_expansion` | `enabled` | `true` | Turn multi-query expansion on/off. |
 | | `num_variants` | `3` | How many paraphrases the LLM should produce. |
-| `llm` | `temperature` | `0.3` | Ollama sampling temperature. |
-| | `max_tokens` | `1024` | Max tokens per response (maps to Ollama `num_predict`). |
-| | `request_timeout` | `300` | Seconds before HTTP timeout on Ollama. |
+| `llm` | `temperature` | `0.3` | Main-model sampling temperature. |
+| | `max_tokens` | `1024` | Max tokens per main-model response (maps to Ollama `num_predict`). |
+| | `request_timeout` | `300` | Seconds before HTTP timeout on main-model calls. |
+| | `aux_model` | `qwen2.5:7b` | Small/fast model used for query rewrite + multi-query expansion. Override via `OLLAMA_AUX_MODEL`. If unset, the main model is reused. |
+| | `aux_temperature` | `0.2` | Aux-model sampling temperature. |
+| | `aux_max_tokens` | `200` | Max tokens per aux call — kept tight because rewrites and query variants are short. |
+| | `aux_request_timeout` | `60` | Seconds before HTTP timeout on aux-model calls. |
 | `session` | `history_turns` | `6` | How many prior turns to feed into the query-rewrite step. |
 | `streaming` | `enabled` | `false` | Default streaming behavior when `stream` is omitted. |
 | `api` | `host` / `port` | `127.0.0.1` / `8000` | Flask bind. |

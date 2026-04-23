@@ -95,9 +95,9 @@ class HybridRetriever:
 
         logger.info(
             "retrieval: queries=%d, dense+sparse unique chunks=%d, fused=%d "
-            "(dense=%.0fms, sparse=%.0fms, fuse=%.0fms)",
+            "(dense=%.3fs, sparse=%.3fs, fuse=%.3fs)",
             len(queries), len(chunk_map), len(fused_docs),
-            dense_total * 1000, sparse_total * 1000, fuse_dt * 1000,
+            dense_total, sparse_total, fuse_dt,
         )
         trace = RetrievalTrace(
             queries=list(queries),

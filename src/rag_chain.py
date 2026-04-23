@@ -31,7 +31,7 @@ from langchain_core.documents import Document
 
 from .config import Config
 from .history_writer import HistoryWriter
-from .llm import OllamaClient
+from .llm import OllamaClient, build_aux_client, build_main_client
 from .logging_setup import get_logger
 from .query_expansion import QueryExpander
 from .reranker import build_reranker, rerank
@@ -66,9 +66,11 @@ class RagChain:
         self.sessions = sessions
         self.history = history
 
-        self.llm = OllamaClient(config)
+        self.llm = build_main_client(config)
+        self.aux_llm = build_aux_client(config)
+        logger.info("ollama models: main=%s aux=%s", self.llm.model, self.aux_llm.model)
         self.reranker = build_reranker(config)
-        self.expander = QueryExpander(config, self.llm)
+        self.expander = QueryExpander(config, self.aux_llm)
 
         # Retriever depends on ingestion output; boot cleanly even if missing.
         self._retriever: HybridRetriever | None = None
@@ -183,7 +185,7 @@ class RagChain:
             return question  # nothing to rewrite against
         prompt = self.rewrite_template.format(history=history, question=question)
         try:
-            raw = self.llm.generate(prompt).strip()
+            raw = self.aux_llm.generate(prompt).strip()
         except Exception:
             logger.exception("query rewrite failed; using raw question")
             return question

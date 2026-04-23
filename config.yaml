@@ -9,9 +9,9 @@ embeddings:
   normalize: true
 
 retrieval:
-  top_k_dense: 20
-  top_k_sparse: 20
-  rerank_top_k: 5
+  top_k_dense: 10
+  top_k_sparse: 10
+  rerank_top_k: 3
   rrf_k: 60
 
 reranker:
@@ -20,18 +20,38 @@ reranker:
 
 query_expansion:
   enabled: true
-  num_variants: 3
+  num_variants: 2
 
 llm:
+  # Main generation model (final KB answer). Defaults come from OLLAMA_MODEL in .env.
+  # max_tokens must cover BOTH the reasoning phase AND the spoken answer for
+  # thinking models like gpt-oss. 256 is too tight — reasoning alone can
+  # exhaust it, leaving zero visible response. 512 is a safe voice default.
   temperature: 0.3
-  max_tokens: 1024
+  max_tokens: 512
   request_timeout: 300
+  # For thinking models (gpt-oss, deepseek-r1, etc.): reduce how much the
+  # model deliberates before answering. Values: "low" | "medium" | "high".
+  # "low" keeps voice latency acceptable. Ignored on non-reasoning models.
+  reasoning_effort: low
+  # Some reasoning models honor a top-level `think` flag. gpt-oss does not,
+  # so we leave this null; set to false if you use a model that does.
+  think: null
+
+  # Auxiliary model used for cheap utility calls (query rewrite + multi-query
+  # expansion). Point this at something small and fast — e.g. qwen2.5:7b or
+  # llama3.2:3b — to keep those steps well under a second. Override the model
+  # via OLLAMA_AUX_MODEL in .env. If unset, the main model is used.
+  aux_model: qwen2.5:7b
+  aux_temperature: 0.2
+  aux_max_tokens: 200
+  aux_request_timeout: 60
 
 session:
   history_turns: 6  # last N user turns used for query rewriting only
 
 streaming:
-  enabled: false
+  enabled: true
 
 api:
   host: 127.0.0.1

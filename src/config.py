@@ -22,6 +22,7 @@ class Config:
     api_key: str | None = None
     ollama_host: str = "http://localhost:11434"
     ollama_model: str = "gpt-oss:120b"
+    ollama_aux_model: str | None = None  # falls back to ollama_model if unset
 
     def get(self, *keys: str, default: Any = None) -> Any:
         node: Any = self.raw
@@ -46,6 +47,7 @@ class Config:
             "config": self.raw,
             "ollama_host": self.ollama_host,
             "ollama_model": self.ollama_model,
+            "ollama_aux_model": self.ollama_aux_model or self.ollama_model,
             "auth_enabled": bool(self.api_key),
         }
 
@@ -61,6 +63,10 @@ def load_config(config_path: str | Path | None = None) -> Config:
     cfg.api_key = os.getenv("API_KEY") or None
     cfg.ollama_host = os.getenv("OLLAMA_HOST", cfg.ollama_host).rstrip("/")
     cfg.ollama_model = os.getenv("OLLAMA_MODEL", cfg.ollama_model)
+    # Aux model: env > config.yaml > None (fall back to main at use-site)
+    env_aux = os.getenv("OLLAMA_AUX_MODEL")
+    yaml_aux = raw.get("llm", {}).get("aux_model") if isinstance(raw.get("llm"), dict) else None
+    cfg.ollama_aux_model = (env_aux or yaml_aux or None) or None
 
     # Optional env overrides for API bind
     if os.getenv("FLASK_HOST"):

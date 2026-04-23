@@ -24,6 +24,7 @@ from src.config import load_config
 from src.history_writer import HistoryWriter
 from src.logging_setup import get_logger, setup_logging
 from src.rag_chain import RagChain
+from src.sentence_stream import SentenceBuffer
 from src.sessions import SessionStore
 
 
@@ -37,6 +38,8 @@ def create_app():
     sessions = SessionStore(config)
     history_writer = HistoryWriter(config)
     rag = RagChain(config, sessions, history_writer)
+
+    _warmup(rag, logger)
 
     app = Flask(__name__)
     require_api_key = build_auth(config)
@@ -94,7 +97,9 @@ def create_app():
             "retriever_ready": ready,
             "retriever_detail": ready_detail,
             "ollama": {"reachable": ollama_ok, "detail": ollama_detail,
-                       "host": config.ollama_host, "model": config.ollama_model},
+                       "host": config.ollama_host,
+                       "main_model": config.ollama_model,
+                       "aux_model": config.ollama_aux_model or config.ollama_model},
             "indexes": {
                 "chroma_chunks": vectorstore.count(config),
                 "bm25_chunks": len(bm25.documents) if bm25 else 0,
@@ -139,9 +144,44 @@ def create_app():
     return app, config, logger
 
 
+def _warmup(rag: RagChain, logger) -> None:
+    """Pre-load models so the first real request doesn't pay cold-start cost."""
+    t0 = time.perf_counter()
+    # 1) Ollama main + aux — each triggers the model load on the Ollama server.
+    main_ok = rag.llm.warmup()
+    aux_ok = rag.aux_llm.warmup()
+
+    # 2) Reranker: first .predict() pays any JIT / device-setup cost.
+    try:
+        rag.reranker.predict([("warmup", "warmup")])
+        rerank_ok = True
+    except Exception as e:  # noqa: BLE001
+        logger.warning("reranker warmup failed: %s", e)
+        rerank_ok = False
+
+    # 3) Embedding + Chroma: a dummy similarity search exercises both.
+    embed_ok = False
+    if rag._retriever is not None:  # noqa: SLF001
+        try:
+            rag._retriever._vectorstore.similarity_search("warmup", k=1)  # noqa: SLF001
+            embed_ok = True
+        except Exception as e:  # noqa: BLE001
+            logger.warning("embedding/chroma warmup failed: %s", e)
+
+    logger.info(
+        "warmup complete in %.2fs | main=%s aux=%s reranker=%s embeddings=%s",
+        time.perf_counter() - t0,
+        "ok" if main_ok else "fail",
+        "ok" if aux_ok else "fail",
+        "ok" if rerank_ok else "fail",
+        "ok" if embed_ok else "skipped" if rag._retriever is None else "fail",  # noqa: SLF001
+    )
+
+
 def _stream_response(rag: RagChain, question: str, session_id):
     session, token_iter, tail = rag.chat_stream(question, session_id)
     collected: list[str] = []
+    sentences = SentenceBuffer()
 
     def gen():
         # Send session_id as the first SSE event so the client has it.
@@ -151,6 +191,11 @@ def _stream_response(rag: RagChain, question: str, session_id):
                 tail.note_first_token()
                 collected.append(tok)
                 yield f"event: token\ndata: {json.dumps({'token': tok})}\n\n"
+                for sent in sentences.push(tok):
+                    yield f"event: sentence\ndata: {json.dumps({'sentence': sent})}\n\n"
+            tail_sent = sentences.flush()
+            if tail_sent:
+                yield f"event: sentence\ndata: {json.dumps({'sentence': tail_sent})}\n\n"
         except Exception as e:  # noqa: BLE001
             yield f"event: error\ndata: {json.dumps({'error': str(e)})}\n\n"
         finally:
