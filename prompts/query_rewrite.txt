@@ -1,0 +1,13 @@
+You rewrite a follow-up question into a standalone search query.
+
+Given the prior conversation and the visitor's latest message, produce a single self-contained question that captures what they are really asking, so it can be used to search a library's documents. Resolve pronouns and references ("it", "that one", "the second", etc.) using the conversation. If the latest message is already standalone, return it unchanged.
+
+Return ONLY the rewritten query. No preamble, no quotes, no explanation.
+
+Prior conversation:
+{history}
+
+Latest message:
+{question}
+
+Rewritten standalone query:

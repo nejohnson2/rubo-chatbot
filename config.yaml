@@ -1,0 +1,54 @@
+ingestion:
+  source_dir: data/source_documents
+  chunk_size: 1000
+  chunk_overlap: 200
+
+embeddings:
+  model: BAAI/bge-large-en-v1.5
+  device: auto  # auto | cpu | cuda | mps
+  normalize: true
+
+retrieval:
+  top_k_dense: 20
+  top_k_sparse: 20
+  rerank_top_k: 5
+  rrf_k: 60
+
+reranker:
+  model: BAAI/bge-reranker-v2-m3
+  device: auto
+
+query_expansion:
+  enabled: true
+  num_variants: 3
+
+llm:
+  temperature: 0.3
+  max_tokens: 1024
+  request_timeout: 300
+
+session:
+  history_turns: 6  # last N user turns used for query rewriting only
+
+streaming:
+  enabled: false
+
+api:
+  host: 127.0.0.1
+  port: 8000
+
+logging:
+  level: INFO
+  file: logs/app.log
+  max_bytes: 10485760  # 10 MB
+  backup_count: 5
+
+paths:
+  chroma_dir: storage/chroma
+  chroma_collection: kb_library
+  bm25_path: storage/bm25.pkl
+  chat_history_dir: storage/chat_history
+  ingest_manifest: storage/ingest_manifest.json
+  prompt_system: prompts/kb_system.txt
+  prompt_multi_query: prompts/multi_query.txt
+  prompt_query_rewrite: prompts/query_rewrite.txt

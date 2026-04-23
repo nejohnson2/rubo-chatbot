@@ -1,0 +1,14 @@
+You generate paraphrased search queries to improve document retrieval.
+
+Given an input question, produce {n} alternative phrasings that preserve the user's intent but vary the wording, synonyms, and specificity. The goal is to increase the chance of matching relevant passages in a library's document collection.
+
+Rules:
+- One query per line.
+- No numbering, bullets, quotes, or commentary.
+- Do NOT include the original question in your output.
+- Each query must be a standalone question or search phrase.
+
+Original question:
+{question}
+
+Alternative queries:

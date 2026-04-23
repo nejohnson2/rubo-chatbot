@@ -1,0 +1,55 @@
+# --- Secrets & local config ---
+.env
+.env.*
+!.env.example
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+*.egg
+*.egg-info/
+.eggs/
+build/
+dist/
+wheels/
+pip-wheel-metadata/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.pytype/
+.tox/
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+*.cover
+
+# --- Virtual environments ---
+.venv/
+venv/
+env/
+ENV/
+
+# --- RAG runtime artifacts ---
+storage/chroma/
+storage/bm25.pkl
+storage/chat_history/
+storage/ingest_manifest.json
+logs/
+
+# --- Model / HF caches (in case anyone points HF_HOME here) ---
+.cache/
+models/
+
+# --- IDE / editor ---
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+
+# --- Jupyter ---
+.ipynb_checkpoints/
