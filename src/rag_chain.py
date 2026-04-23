@@ -23,6 +23,7 @@
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass
 from typing import Iterator
 
@@ -36,6 +37,7 @@ from .query_expansion import QueryExpander
 from .reranker import build_reranker, rerank
 from .retriever import HybridRetriever, RetrievalTrace
 from .sessions import Session, SessionStore
+from .timing import TimingReport
 
 logger = get_logger(__name__)
 
@@ -47,6 +49,7 @@ class ChatResult:
     retrieved: list[tuple[Document, float]]
     rewritten_query: str
     expanded_queries: list[str]
+    timing: TimingReport
 
 
 @dataclass
@@ -85,17 +88,26 @@ class RagChain:
     # ---------- public ----------
 
     def chat(self, question: str, session_id: str | None) -> ChatResult:
-        session = self.sessions.get_or_create(session_id)
-        self.sessions.append_user(session, question)
-        prepared = self._prepare(question, session)
+        timing = TimingReport()
+        with timing.step("session"):
+            session = self.sessions.get_or_create(session_id)
+            self.sessions.append_user(session, question)
 
-        prompt = self._render_prompt(question, prepared.ranked)
+        prepared = self._prepare(question, session, timing)
+
+        with timing.step("prompt_render"):
+            prompt = self._render_prompt(question, prepared.ranked)
+
         logger.info("calling LLM (non-stream) for session=%s", session.session_id)
-        response = self.llm.generate(prompt).strip() or "(the library is quiet — I couldn't find an answer.)"
+        with timing.step("llm_generate"):
+            response = self.llm.generate(prompt).strip() or "(the library is quiet — I couldn't find an answer.)"
 
-        self.sessions.append_assistant(session, response)
-        self._save(session, question, prepared, response)
-        session.last_trace = self._build_trace(session, prepared)
+        with timing.step("history_write"):
+            self.sessions.append_assistant(session, response)
+            self._save(session, question, prepared, response)
+            session.last_trace = self._build_trace(session, prepared)
+
+        logger.info("timing session=%s | %s", session.session_id, timing.summary())
 
         return ChatResult(
             session_id=session.session_id,
@@ -103,21 +115,30 @@ class RagChain:
             retrieved=prepared.ranked,
             rewritten_query=prepared.rewritten,
             expanded_queries=prepared.expanded,
+            timing=timing,
         )
 
     def chat_stream(
         self, question: str, session_id: str | None
     ) -> tuple[Session, Iterator[str], "_StreamTail"]:
         """Streaming variant. Caller iterates tokens, then calls tail.finalize(full_text)."""
-        session = self.sessions.get_or_create(session_id)
-        self.sessions.append_user(session, question)
-        prepared = self._prepare(question, session)
+        timing = TimingReport()
+        with timing.step("session"):
+            session = self.sessions.get_or_create(session_id)
+            self.sessions.append_user(session, question)
 
-        prompt = self._render_prompt(question, prepared.ranked)
+        prepared = self._prepare(question, session, timing)
+
+        with timing.step("prompt_render"):
+            prompt = self._render_prompt(question, prepared.ranked)
+
         logger.info("calling LLM (stream) for session=%s", session.session_id)
         token_iter = self.llm.stream(prompt)
 
-        tail = _StreamTail(chain=self, session=session, question=question, prepared=prepared)
+        tail = _StreamTail(
+            chain=self, session=session, question=question,
+            prepared=prepared, timing=timing, stream_started=time.perf_counter(),
+        )
         return session, token_iter, tail
 
     # ---------- internals ----------
@@ -127,19 +148,27 @@ class RagChain:
             return False, self._retriever_error or "retriever not initialized"
         return True, None
 
-    def _prepare(self, question: str, session: Session) -> _Prepared:
+    def _prepare(self, question: str, session: Session, timing: TimingReport) -> _Prepared:
         if self._retriever is None:
             raise RuntimeError(self._retriever_error or "retriever not initialized")
-        rewritten = self._rewrite_query(question, session)
-        expanded = self.expander.expand(rewritten)
-        fused_docs, trace = self._retriever.retrieve(expanded)
+
+        with timing.step("rewrite"):
+            rewritten = self._rewrite_query(question, session)
+
+        with timing.step("expand"):
+            expanded = self.expander.expand(rewritten)
+
+        with timing.step("retrieve"):
+            fused_docs, trace = self._retriever.retrieve(expanded, timing=timing)
 
         if not fused_docs:
             logger.warning("no documents retrieved for query: %s", rewritten)
             return _Prepared(rewritten, expanded, [], trace)
 
         # Rerank against the rewritten query (not every expansion variant).
-        ranked = rerank(self.reranker, rewritten, fused_docs, self.rerank_top_k)
+        with timing.step("rerank"):
+            ranked = rerank(self.reranker, rewritten, fused_docs, self.rerank_top_k)
+
         if logger.isEnabledFor(10):  # DEBUG
             for i, (d, s) in enumerate(ranked):
                 logger.debug(
@@ -226,9 +255,25 @@ class _StreamTail:
     session: Session
     question: str
     prepared: _Prepared
+    timing: TimingReport
+    stream_started: float
+    first_token_at: float | None = None
+
+    def note_first_token(self) -> None:
+        if self.first_token_at is None:
+            self.first_token_at = time.perf_counter()
+            self.timing.record("llm_ttft", self.first_token_at - self.stream_started)
 
     def finalize(self, full_text: str) -> None:
+        stream_dt = time.perf_counter() - self.stream_started
+        self.timing.record("llm_stream_total", stream_dt)
+
+        t0 = time.perf_counter()
         text = full_text.strip() or "(the library is quiet — I couldn't find an answer.)"
         self.chain.sessions.append_assistant(self.session, text)
         self.chain._save(self.session, self.question, self.prepared, text)
         self.session.last_trace = self.chain._build_trace(self.session, self.prepared)
+        self.timing.record("history_write", time.perf_counter() - t0)
+
+        logger.info("timing session=%s (stream) | %s",
+                    self.session.session_id, self.timing.summary())

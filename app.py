@@ -72,8 +72,9 @@ def create_app():
                 return _stream_response(rag, question, session_id)
 
             result = rag.chat(question, session_id)
-            logger.info("POST /chat ok session=%s dur=%.2fs resp_len=%d",
-                        result.session_id, time.time() - t0, len(result.response))
+            logger.info("POST /chat ok session=%s http_dur=%.2fs resp_len=%d | %s",
+                        result.session_id, time.time() - t0,
+                        len(result.response), result.timing.summary())
             return jsonify({
                 "session_id": result.session_id,
                 "response": result.response,
@@ -147,6 +148,7 @@ def _stream_response(rag: RagChain, question: str, session_id):
         yield f"event: session\ndata: {json.dumps({'session_id': session.session_id})}\n\n"
         try:
             for tok in token_iter:
+                tail.note_first_token()
                 collected.append(tok)
                 yield f"event: token\ndata: {json.dumps({'token': tok})}\n\n"
         except Exception as e:  # noqa: BLE001

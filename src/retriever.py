@@ -45,18 +45,24 @@ class HybridRetriever:
 
     # ---------- public ----------
 
-    def retrieve(self, queries: list[str]) -> tuple[list[Document], RetrievalTrace]:
+    def retrieve(
+        self,
+        queries: list[str],
+        timing: TimingReport | None = None,
+    ) -> tuple[list[Document], RetrievalTrace]:
         """Run dense + sparse for each query, fuse via RRF. Returns candidate Documents."""
-        # chunk_id -> Document (we dedupe by content+source+chunk_index)
         chunk_map: dict[str, Document] = {}
         dense_hits: dict[str, list[tuple[str, float]]] = {}
         sparse_hits: dict[str, list[tuple[str, float]]] = {}
-        # chunk_id -> list of ranks from different runs
         rank_lists: list[list[str]] = []
 
+        dense_total = 0.0
+        sparse_total = 0.0
+
         for q in queries:
-            # Dense
+            t0 = time.perf_counter()
             dense = self._vectorstore.similarity_search_with_score(q, k=self.top_k_dense)
+            dense_total += time.perf_counter() - t0
             d_ids: list[str] = []
             for doc, score in dense:
                 cid = _chunk_id(doc)
@@ -65,8 +71,9 @@ class HybridRetriever:
             dense_hits[q] = [(_chunk_id(d), float(s)) for d, s in dense]
             rank_lists.append(d_ids)
 
-            # Sparse
+            t0 = time.perf_counter()
             sparse = self._bm25.search(q, k=self.top_k_sparse)
+            sparse_total += time.perf_counter() - t0
             s_ids: list[str] = []
             for doc, score in sparse:
                 cid = _chunk_id(doc)
@@ -75,13 +82,22 @@ class HybridRetriever:
             sparse_hits[q] = [(_chunk_id(d), float(s)) for d, s in sparse]
             rank_lists.append(s_ids)
 
+        t0 = time.perf_counter()
         fused_scores = _reciprocal_rank_fusion(rank_lists, k=self.rrf_k)
         fused_ranked = sorted(fused_scores.items(), key=lambda x: x[1], reverse=True)
         fused_docs = [chunk_map[cid] for cid, _ in fused_ranked if cid in chunk_map]
+        fuse_dt = time.perf_counter() - t0
+
+        if timing is not None:
+            timing.record("retrieve.dense", dense_total)
+            timing.record("retrieve.sparse", sparse_total)
+            timing.record("retrieve.fuse", fuse_dt)
 
         logger.info(
-            "retrieval: queries=%d, dense+sparse unique chunks=%d, fused=%d",
+            "retrieval: queries=%d, dense+sparse unique chunks=%d, fused=%d "
+            "(dense=%.0fms, sparse=%.0fms, fuse=%.0fms)",
             len(queries), len(chunk_map), len(fused_docs),
+            dense_total * 1000, sparse_total * 1000, fuse_dt * 1000,
         )
         trace = RetrievalTrace(
             queries=list(queries),
